@@ -6884,10 +6884,14 @@ async function exportPDFHTML(htmlContent, filename, orientation = 'landscape', p
   iframe.style.left = '-9999px';
   iframe.style.top = '0';
   // أبعاد iframe الافتراضية لـ A4
-  let iframeWidth = '1200px';
+  // أبعاد الجزء القابل للطباعة (الورقة ناقص هامش 1سم من كل جهة) بالبكسل
+  const PAPER_CM = { A4: [21, 29.7], A3: [29.7, 42], A2: [42, 59.4] };
+  const [pw, ph] = PAPER_CM[pageSize] || PAPER_CM.A4;
+  const CM = 96 / 2.54;
+  const printW = Math.floor(((orientation === 'landscape' ? ph : pw) - 2) * CM);
+  const printH = Math.floor(((orientation === 'landscape' ? pw : ph) - 2) * CM);
+  let iframeWidth = printW + 'px';
   let iframeHeight = '1700px';
-  if (pageSize === 'A3') { iframeWidth = '1600px'; iframeHeight = '2400px'; }
-  if (pageSize === 'A2') { iframeWidth = '2000px'; iframeHeight = '2900px'; }
   iframe.style.width = iframeWidth;
   iframe.style.height = iframeHeight;
   document.body.appendChild(iframe);
@@ -7503,6 +7507,8 @@ async function exportPDFHTML(htmlContent, filename, orientation = 'landscape', p
   doc.close();
   
   await new Promise(resolve => setTimeout(resolve, 500));
+  try { if (doc.fonts && doc.fonts.ready) await doc.fonts.ready; } catch (e) {}
+  try { paginateExamTables(doc, printH); } catch (e) { console.warn("paginate", e); }
   
   iframe.contentWindow.focus();
   iframe.contentWindow.print();
@@ -7510,6 +7516,73 @@ async function exportPDFHTML(htmlContent, filename, orientation = 'landscape', p
   setTimeout(() => document.body.removeChild(iframe), 3000);
   
   showNotification('success', '✓ جاهز للطباعة', `استخدمي "حفظ كـ PDF" من نافذة الطباعة`);
+}
+
+// ============ تقسيم جدول الاختبارات على الصفحات ============
+// - كل أسبوع يبدأ في صفحة جديدة
+// - اليوم لا ينقسم بين صفحتين
+// - خلية رقم الأسبوع تُدمج في كل صفحة فتظهر في منتصفها
+function paginateExamTables(doc, pageH) {
+  const limit = pageH * 0.96;
+  const sections = [...doc.querySelectorAll('.table-section')].filter(s => s.querySelector('tbody.day-grp'));
+  if (!sections.length) return;
+  const bodyTop = doc.body.getBoundingClientRect().top;
+  let isFirstOnPage1 = true;
+
+  for (const section of sections) {
+    const table = section.querySelector('table');
+    const thead = table.tHead;
+    const theadH = thead.getBoundingClientRect().height;
+    const groups = [...table.querySelectorAll('tbody.day-grp')].map(g => ({ el: g, h: g.getBoundingClientRect().height, wk: g.dataset.wk }));
+    const offsetOnPage1 = section.getBoundingClientRect().top - bodyTop;
+
+    const chunks = [];
+    let cur = null, used = 0;
+    for (const g of groups) {
+      const needNew = !cur || cur.wk !== g.wk || (used + g.h > limit && cur.groups.length > 0);
+      if (needNew) {
+        const onPage1 = isFirstOnPage1 && chunks.length === 0 && (offsetOnPage1 + theadH + g.h <= limit);
+        cur = { wk: g.wk, groups: [], newPage: !onPage1 };
+        chunks.push(cur);
+        used = (onPage1 ? offsetOnPage1 : 0) + theadH;
+      }
+      cur.groups.push(g.el);
+      used += g.h;
+    }
+    isFirstOnPage1 = false;
+
+    const frag = doc.createDocumentFragment();
+    for (const ch of chunks) {
+      const wrap = doc.createElement('div');
+      wrap.className = 'table-section';
+      if (ch.newPage) { wrap.style.breakBefore = 'page'; wrap.style.pageBreakBefore = 'always'; }
+      wrap.style.breakInside = 'avoid';
+      const t = doc.createElement('table');
+      t.className = table.className;
+      t.appendChild(thead.cloneNode(true));
+      let rows = 0;
+      ch.groups.forEach(g => { rows += g.rows.length; t.appendChild(g); });
+      // دمج خلية الأسبوع: الأولى تمتد على كل الصفوف، والباقي تُحذف
+      const weekCells = [...t.querySelectorAll('td.week-num-col')];
+      weekCells.forEach((td, i) => {
+        if (i === 0) {
+          td.rowSpan = rows;
+          td.removeAttribute('style');
+          td.innerHTML = `<div class="week-num-label">الأسبوع</div><div class="week-num-value">${td.dataset.wkd || '-'}</div>`;
+        } else td.remove();
+      });
+      // rowspan لا يعبر tbody: ننقل كل الصفوف إلى tbody واحد
+      const tb = doc.createElement('tbody');
+      [...t.tBodies].forEach(b => { while (b.firstChild) tb.appendChild(b.firstChild); b.remove(); });
+      t.appendChild(tb);
+      wrap.appendChild(t);
+      frag.appendChild(wrap);
+    }
+    section.replaceWith(frag);
+  }
+  // التذييل لا ينقسم
+  const footer = doc.querySelector('.page-footer');
+  if (footer) footer.style.breakInside = 'avoid';
 }
 
 // ============ بناء ترويسة PDF ============
@@ -7670,22 +7743,16 @@ function buildExamTablePDF() {
     
     for (const item of dayData) {
       const { di, periodCourses, maxRows, weekNum, weekIndex, kind } = item;
-      const isFirstDayOfWeek = !renderedWeeks.has(weekIndex);
-      if (isFirstDayOfWeek) renderedWeeks.add(weekIndex);
+      const weekDisplay = weekNum !== null ? toArabicHinduDigits(weekNum) : '-';
+      // كل يوم في مجموعة مستقلة — تُقسَّم الصفحات لاحقاً بدون قطع اليوم
+      bodyRows += `<tbody class="day-grp" data-wk="${weekIndex}">`;
       
       for (let r = 0; r < maxRows; r++) {
         const rowClass = kind === 'P' ? 'row-practical' : 'row-theory';
         bodyRows += `<tr class="${rowClass}">`;
         
-        // أولاً: خلية رقم الأسبوع (تمتد عبر كل أيام الأسبوع)
-        if (isFirstDayOfWeek && r === 0) {
-          const totalWeekRows = weekRowCount[weekIndex];
-          const weekDisplay = weekNum !== null ? toArabicHinduDigits(weekNum) : '-';
-          bodyRows += `<td class="week-num-col" rowspan="${totalWeekRows}">
-            <div class="week-num-label">الأسبوع</div>
-            <div class="week-num-value">${weekDisplay}</div>
-          </td>`;
-        }
+        // أولاً: خلية رقم الأسبوع (تُدمج عند تقسيم الصفحات لتكون في المنتصف)
+        bodyRows += `<td class="week-num-col" data-wkd="${weekDisplay}" style="padding:0"></td>`;
         
         // ثانياً: خلية اليوم/التاريخ
         if (r === 0) {
@@ -7737,13 +7804,14 @@ function buildExamTablePDF() {
         }
         bodyRows += '</tr>';
       }
+      bodyRows += '</tbody>';
     }
     
     return `
       <div class="table-section">
         <table class="main-table">
           <thead>${header1}${header2}</thead>
-          <tbody>${bodyRows}</tbody>
+          ${bodyRows}
         </table>
       </div>`;
   }

@@ -1469,6 +1469,11 @@ const DEFAULT_PERIOD_TIMES = {
 let CURRENT_PERIODS = DEFAULT_PERIOD_TIMES[3].map(p => ({ ...p }));
 // فترات منفصلة للعملي والنظري
 let CURRENT_PERIODS_P = DEFAULT_PERIOD_TIMES[3].map(p => ({ ...p })); // فترات العملي
+// نوع الشعبة نظري؟ («تدريب مدمج» يُعتبر نظري)
+function isTheoryType(st) {
+  st = (st || '').toString();
+  return st.includes('نظري') || st.includes('مدمج');
+}
 let CURRENT_PERIODS_T = DEFAULT_PERIOD_TIMES[3].map(p => ({ ...p })); // فترات النظري
 
 // نسخة تتوافق مع الكود القديم (نص "8:00 - 9:30 ص")
@@ -1848,7 +1853,7 @@ function processStudents(data) {
       
       // كل الشعب "عملي" بدون نظري → استبعد
       const hasOnlyPractical = scheduleTypes.every(st => st.includes('عملي')) && 
-                                !scheduleTypes.some(st => st.includes('نظري'));
+                                !scheduleTypes.some(st => isTheoryType(st));
       if (hasOnlyPractical && scheduleTypes.length > 0 && scheduleTypes.some(st => st)) {
         isAutoExcluded = true;
       }
@@ -1861,7 +1866,7 @@ function processStudents(data) {
     
     // كشف وجود نظري وعملي في الشعب
     const scheduleTypes = c.sections.map(s => (s.scheduleType || '').toLowerCase());
-    const hasTheory = scheduleTypes.some(st => st.includes('نظري'));
+    const hasTheory = scheduleTypes.some(st => isTheoryType(st));
     const hasPractical = scheduleTypes.some(st => st.includes('عملي'));
     // المقرر مؤهل للتقسيم إذا كان فيه نظري وعملي
     const canSplitTheoryPractical = hasTheory && hasPractical;
@@ -2055,10 +2060,10 @@ function renderSplitTheoryPracticalList() {
   }
   
   list.innerHTML = eligibleCourses.map(c => {
-    const theorySections = c.sections.filter(s => (s.scheduleType || '').toLowerCase().includes('نظري'));
+    const theorySections = c.sections.filter(s => isTheoryType(s.scheduleType));
     const practicalSections = c.sections.filter(s => {
       const st = (s.scheduleType || '').toLowerCase();
-      return st.includes('عملي') && !st.includes('نظري');
+      return st.includes('عملي') && !isTheoryType(st);
     });
     
     const theoryStudents = new Set();
@@ -2281,10 +2286,10 @@ function applyTheoryPracticalSplitInPlace() {
       c.canSplitTheoryPractical || (c.hasPractical && !c.hasTheory)
     );
     if (isEligibleForSplit) {
-      const theorySections = c.sections.filter(s => (s.scheduleType || '').toLowerCase().includes('نظري'));
+      const theorySections = c.sections.filter(s => isTheoryType(s.scheduleType));
       const practicalSections = c.sections.filter(s => {
         const st = (s.scheduleType || '').toLowerCase();
-        return st.includes('عملي') && !st.includes('نظري');
+        return st.includes('عملي') && !isTheoryType(st);
       });
       
       // اختبار نظري - كتلة واحدة (كل الطالبات + كل المعامل المحسوبة)
@@ -4277,7 +4282,7 @@ function runSmartDistribution() {
     if (course.isTheoryPart) return 'T';
     // مقرر غير مقسوم: نحدّد حسب طبيعة شعبه
     const scheduleTypes = (course.sections || []).map(s => (s.scheduleType || '').toLowerCase());
-    const allPractical = scheduleTypes.length > 0 && scheduleTypes.every(st => st.includes('عملي') && !st.includes('نظري'));
+    const allPractical = scheduleTypes.length > 0 && scheduleTypes.every(st => st.includes('عملي') && !isTheoryType(st));
     return allPractical ? 'P' : 'T';
   }
   
@@ -6234,7 +6239,7 @@ function distributeStudentsToLabs(course, slot) {
   if (!isPractical && !isTheory) {
     const types = (course.sections || []).map(s => (s.scheduleType || '').toLowerCase());
     const hasP = types.some(t => t.includes('عملي'));
-    const hasT = types.some(t => t.includes('نظري'));
+    const hasT = types.some(t => isTheoryType(t));
     if (hasP && !hasT) {
       isPractical = true; // عملي بحت
     } else {
@@ -7710,7 +7715,7 @@ function buildExamTablePDF() {
               // (إلا إذا كانت عملية بحتة: شعب عملي فقط بدون نظري)
               const types = (c.sections || []).map(s => (s.scheduleType || '').toLowerCase());
               const hasP = types.some(t => t.includes('عملي'));
-              const hasT = types.some(t => t.includes('نظري'));
+              const hasT = types.some(t => isTheoryType(t));
               if (hasP && !hasT) {
                 actualKind = 'P'; // عملي بحت
               } else {

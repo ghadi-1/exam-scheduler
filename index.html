@@ -1250,6 +1250,31 @@ body {
 </style>
 
 <!-- Exclude instructors modal -->
+<dialog id="printOptionsModal" style="border:none; border-radius:14px; padding:0; max-width:420px; width:90%;">
+  <div style="padding:20px;">
+    <h2 style="font-family:'Cairo'; color:var(--primary); margin-bottom:6px;">🖨️ إعدادات الطباعة</h2>
+    <p id="printOptionsSub" style="font-size:12px; color:var(--text-muted); margin-bottom:14px;"></p>
+    <label style="display:block; font-size:13px; font-weight:700; margin-bottom:6px;">حجم الورق</label>
+    <select id="printOptSize" style="width:100%; padding:8px; border:1px solid var(--border); border-radius:8px; margin-bottom:12px; font-family:inherit;">
+      <option value="A4">A4</option>
+      <option value="A3">A3</option>
+      <option value="A2">A2</option>
+    </select>
+    <label style="display:block; font-size:13px; font-weight:700; margin-bottom:6px;">الاتجاه</label>
+    <select id="printOptOrient" style="width:100%; padding:8px; border:1px solid var(--border); border-radius:8px; margin-bottom:12px; font-family:inherit;">
+      <option value="landscape">أفقي</option>
+      <option value="portrait">عمودي</option>
+    </select>
+    <div style="background:#FFF8E1; border-radius:8px; padding:8px 10px; font-size:11px; color:#7A5C00; margin-bottom:14px;">
+      💡 في نافذة الطباعة: خلّي <b>الهوامش = الافتراضي</b> و<b>رسومات الخلفية ✓</b>
+    </div>
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <button class="btn btn-secondary" onclick="closePrintOptions(null)">إلغاء</button>
+      <button class="btn btn-primary" onclick="closePrintOptions(true)">طباعة</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="excludeInstructorsModal" style="border:none; border-radius:14px; padding:0; max-width:500px; width:90%;">
   <div style="padding:20px;">
     <h2 style="font-family:'Cairo'; color:var(--primary); margin-bottom:14px;">استبعاد مدربين من المراقبة</h2>
@@ -4747,10 +4772,9 @@ function renderSupervisorTables() {
           const supervisor = supervisors[key] || '';
           const roomNum = getRoomNumber(lab.code, lab.desc);
           
-          // 🟧 للعملي: المعمل قابل للتعديل عبر <select>
-          // 🟦 للنظري: نص فقط
+          // المعمل قابل للتعديل عبر <select> (للعملي والنظري)
           let labCellHtml;
-          if (prefix === 'P') {
+          if (prefix === 'P' || prefix === 'T') {
             // نبني قائمة بكل المعامل، نُعطل المعامل المستخدمة فعلاً في نفس الفترة (عدا الحالي)
             const usedNow = new Set();
             for (const [otherKey] of Object.entries(supervisors)) {
@@ -4875,9 +4899,14 @@ function changeLab(slotStr, courseCode, labIndex, oldLabCode, newLabCode) {
   // إذا كانت هناك مراقبة معيّنة للمعمل القديم، ننقلها للمعمل الجديد (نفس الفترة، نفس المقرر)
   const oldSupervisorKey = `${slotStr}|${oldLabCode}`;
   const newSupervisorKey = `${slotStr}|${newLabCode}`;
-  if (supervisors[oldSupervisorKey]) {
-    supervisors[newSupervisorKey] = supervisors[oldSupervisorKey];
-    delete supervisors[oldSupervisorKey];
+  if (oldSupervisorKey in supervisors) {
+    // نستبدل المفتاح في نفس موقعه (ترتيب المعامل في الفترة يحدد معامل النظري في الطباعة)
+    const entries = Object.entries(supervisors);
+    for (const k of Object.keys(supervisors)) delete supervisors[k];
+    for (const [k, v] of entries) {
+      if (k === oldSupervisorKey) supervisors[newSupervisorKey] = v;
+      else supervisors[k] = v;
+    }
   }
   
   // نحدّث أيضاً assignedLabCode للمقرر إذا كان li === 0 (المعمل الرئيسي للشعبة)
@@ -5526,8 +5555,10 @@ function updateExportStats() {
 }
 
 function buildScheduleSheet() {
-  const periods = CURRENT_PERIODS;
-  const numPeriods = periods.length;
+  const periodsP_ = CONFIG.numPeriodsP || CONFIG.numPeriods;
+  const periodsT_ = CONFIG.numPeriodsT || CONFIG.numPeriods;
+  const periods = (CURRENT_PERIODS_P && CURRENT_PERIODS_P.length) ? CURRENT_PERIODS_P : CURRENT_PERIODS;
+  const numPeriods = Math.max(periodsP_, periodsT_);
   const startDate = (document.getElementById('pdfStartDate')?.value || '').trim();
   const college = (document.getElementById('pdfCollege')?.value || 'الكلية التقنية للبنات بالبدائع').trim();
   const collegeEn = (document.getElementById('pdfCollegeEn')?.value || 'Albdayea Technical College for Girls').trim();
@@ -5567,25 +5598,27 @@ function buildScheduleSheet() {
   }
   rows.push(headerRow2);
   
-  // ----- البيانات: لكل يوم -----
-  for (let d = 0; d < CONFIG.numDays; d++) {
-    // اجمع المقررات لكل فترة في هذا اليوم
+  // ----- البيانات: العملي ثم النظري (نفس ترتيب PDF) -----
+  const startWeekX = parseInt(document.getElementById('startWeekNum')?.value) || 0;
+  const daysP_ = CONFIG.numDaysP || 0;
+  const daysT_ = CONFIG.numDaysT || 0;
+  const allDaysX = [];
+  for (let d = 0; d < daysP_; d++) allDaysX.push({ prefix: 'P', d, np: periodsP_ });
+  for (let d = 0; d < daysT_; d++) allDaysX.push({ prefix: 'T', d, np: periodsT_ });
+  let shownDay = 0;
+  for (const day of allDaysX) {
     const periodCourses = [];
     let maxRows = 0;
-    
     for (let p = 0; p < numPeriods; p++) {
-      const slot = d * numPeriods + p;
-      const placedHere = Object.entries(placements)
-        .filter(([, s]) => s === slot)
-        .map(([code]) => courses.find(c => c.code === code))
-        .filter(Boolean);
-      
       const cellRows = [];
-      for (const c of placedHere) {
-        const labDist = distributeStudentsToLabs(c, slot);
-        if (labDist.length === 0) {
-          cellRows.push({ course: c, labText: '' });
-        } else {
+      if (p < day.np) {
+        const slotStr = `${day.prefix}-${day.d * day.np + p}`;
+        const placedHere = Object.entries(placements)
+          .filter(([, s]) => String(s) === slotStr)
+          .map(([code]) => courses.find(c => c.code === code))
+          .filter(Boolean);
+        for (const c of placedHere) {
+          const labDist = distributeStudentsToLabs(c, slotStr);
           const allRooms = [];
           for (const ld of labDist) {
             const roomNum = getRoomNumber(ld.labCode, ld.labDesc);
@@ -5597,25 +5630,30 @@ function buildScheduleSheet() {
       periodCourses.push(cellRows);
       maxRows = Math.max(maxRows, cellRows.length);
     }
-    
     if (maxRows === 0) continue;
-    
-    const di = getDayInfo(d, startDate);
-    const dayLabel = di.date ? `${di.name}\n${di.date}` : di.name;
-    
+
+    const di = getDayInfo(shownDay, startDate);
+    shownDay++;
+    const weekNum = startWeekX > 0 ? (startWeekX + di.weekIndex) : null;
+    const kindLabel = day.prefix === 'P' ? 'عملي' : 'نظري';
+    const dayLabel = [weekNum ? `الأسبوع ${weekNum}` : '', di.name, di.date || '', `(${kindLabel})`].filter(Boolean).join('\n');
+
     for (let r = 0; r < maxRows; r++) {
       const row = [r === 0 ? dayLabel : ''];
       for (let p = 0; p < numPeriods; p++) {
         const cell = periodCourses[p][r];
         if (cell) {
           const c = cell.course;
-          const displayCode = (c.isSplit || c.isTheoryPart || c.isPracticalPart) ? c.baseCode : c.code;
+          const displayCode = (c.isSplit || c.isTheoryPart || c.isPracticalPart) ? (c.baseCode || c.code) : c.code;
           let courseName = c.name;
           if (c.isSplit && c.specialtiesList && c.specialtiesList.length > 0) {
             courseName = `${c.name} - تخصص ${c.specialtiesList[0]}`;
           }
           if (c.isTheoryPart) courseName += ' (نظري)';
-          if (c.isPracticalPart) courseName += ' (عملي)';
+          if (c.isPracticalPart) {
+            const ids = c.sectionIds ? String(c.sectionIds) : '';
+            courseName += ids ? ` (عملي - شعبة ${ids.split('/').join(' / ')})` : ' (عملي)';
+          }
           row.push(courseName, displayCode, cell.labText);
         } else {
           row.push('', '', '');
@@ -5826,9 +5864,10 @@ function buildSupervisorsSheet() {
   
   for (const [key, inst] of Object.entries(supervisors)) {
     const [slotStr, labCode] = key.split('|');
-    const slot = parseInt(slotStr);
-    const day = Math.floor(slot / numPeriods);
-    const period = (slot % numPeriods) + 1;
+    const meta = examSlotMeta(slotStr);
+    if (!meta) continue;
+    const day = meta.effDay;
+    const period = meta.period;
     
     const lab = labs.find(l => l.code === labCode);
     const roomNum = getRoomNumber(labCode, lab?.desc);
@@ -5840,16 +5879,10 @@ function buildSupervisorsSheet() {
   }
   
   // الأيام التي فيها اختبارات
+  const totalDaysX = (CONFIG.numDaysP || 0) + (CONFIG.numDaysT || 0);
+  const usedDays = new Set(Object.values(placements).map(v => examSlotMeta(v)).filter(Boolean).map(m => m.effDay));
   const daysWithExams = [];
-  for (let d = 0; d < CONFIG.numDays; d++) {
-    for (let p = 0; p < numPeriods; p++) {
-      const slot = d * numPeriods + p;
-      if (Object.keys(placements).some(c => placements[c] === slot)) {
-        daysWithExams.push(d);
-        break;
-      }
-    }
-  }
+  for (let d = 0; d < totalDaysX; d++) if (usedDays.has(d)) daysWithExams.push(d);
   
   const rows = [];
   
@@ -5876,7 +5909,7 @@ function buildSupervisorsSheet() {
     const row = [inst];
     for (const d of daysWithExams) {
       const cells = instructorDays[inst]?.[d];
-      row.push(cells && cells.length > 0 ? cells.join('\n') : '-');
+      row.push(cells && cells.length > 0 ? [...cells].sort().join('\n') : '-');
     }
     rows.push(row);
   }
@@ -7518,6 +7551,53 @@ async function exportPDFHTML(htmlContent, filename, orientation = 'landscape', p
   showNotification('success', '✓ جاهز للطباعة', `استخدمي "حفظ كـ PDF" من نافذة الطباعة`);
 }
 
+// ============ نافذة اختيار حجم الورق ============
+let _printOptResolve = null;
+function askPrintOptions(kind, defaultSize) {
+  return new Promise(resolve => {
+    const dlg = document.getElementById('printOptionsModal');
+    if (!dlg) { resolve({ size: defaultSize || 'A4', orientation: 'landscape' }); return; }
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem('printOpts_' + kind) || '{}'); } catch (e) {}
+    document.getElementById('printOptSize').value = saved.size || defaultSize || 'A4';
+    document.getElementById('printOptOrient').value = saved.orientation || 'landscape';
+    document.getElementById('printOptionsSub').textContent =
+      kind === 'sup' ? 'جدول المراقبات — الأيام تتوزع على الصفحات حسب حجم الورق' : 'جدول الاختبارات — الصفحات تترتب حسب حجم الورق';
+    _printOptResolve = (ok) => {
+      if (!ok) { resolve(null); return; }
+      const opts = { size: document.getElementById('printOptSize').value, orientation: document.getElementById('printOptOrient').value };
+      try { localStorage.setItem('printOpts_' + kind, JSON.stringify(opts)); } catch (e) {}
+      resolve(opts);
+    };
+    dlg.showModal();
+  });
+}
+function closePrintOptions(ok) {
+  const dlg = document.getElementById('printOptionsModal');
+  if (dlg && dlg.open) dlg.close();
+  if (_printOptResolve) { const f = _printOptResolve; _printOptResolve = null; f(ok); }
+}
+// العرض القابل للطباعة بالبكسل (هامش 1سم)
+function printableWidthPx(size, orientation) {
+  const PAPER_CM = { A4: [21, 29.7], A3: [29.7, 42], A2: [42, 59.4] };
+  const [pw, ph] = PAPER_CM[size] || PAPER_CM.A4;
+  return Math.floor(((orientation === 'landscape' ? ph : pw) - 2) * 96 / 2.54);
+}
+
+// ============ تحويل رمز الخانة (P-5 / T-12) إلى يوم وفترة ============
+function examSlotMeta(slotStr) {
+  const periodsP = CONFIG.numPeriodsP || CONFIG.numPeriods;
+  const periodsT = CONFIG.numPeriodsT || CONFIG.numPeriods;
+  const daysP = CONFIG.numDaysP || 0;
+  const s = String(slotStr);
+  const isP = s.startsWith('P-');
+  const periods = isP ? periodsP : periodsT;
+  const idx = parseInt(s.split('-')[1] || s);
+  if (isNaN(idx)) return null;
+  const dayInTable = Math.floor(idx / periods);
+  return { effDay: isP ? dayInTable : (daysP + dayInTable), period: (idx % periods) + 1, periodIdx: idx % periods, isP };
+}
+
 // ============ تقسيم جدول الاختبارات على الصفحات ============
 // - كل أسبوع يبدأ في صفحة جديدة
 // - اليوم لا ينقسم بين صفحتين
@@ -7855,11 +7935,13 @@ function buildExamTablePDF() {
 }
 
 // ============ تصدير جدول الاختبارات ============
-function exportSchedulePDF() {
+async function exportSchedulePDF() {
   if (Object.keys(placements).length === 0) {
     showNotification('warning', 'لا يوجد ما يُصدر', 'وزعي المقررات أولاً');
     return;
   }
+  const printOpts = await askPrintOptions('exam', 'A4');
+  if (!printOpts) return;
   
   const today = new Date();
   const monthsAr = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -7882,11 +7964,11 @@ function exportSchedulePDF() {
       </div>
     </div>
   `;
-  exportPDFHTML(html, 'جدول_الاختبارات.pdf', 'landscape');
+  exportPDFHTML(html, 'جدول_الاختبارات.pdf', printOpts.orientation, printOpts.size);
 }
 
 // ============ بناء جدول المراقبين (مصفوفة: المراقبة × الأيام) ============
-function buildSupervisorsMatrix() {
+function buildSupervisorsMatrix(maxDaysPerPage) {
   const startDate = (document.getElementById('pdfStartDate')?.value || '').trim();
   const periodsP = CONFIG.numPeriodsP || CONFIG.numPeriods;
   const periodsT = CONFIG.numPeriodsT || CONFIG.numPeriods;
@@ -7941,61 +8023,65 @@ function buildSupervisorsMatrix() {
     if (hasContent) daysWithExams.push(d);
   }
   
-  // الترويسة: المراقبة | يوم 1 | يوم 2 | ...
   const startWeek = parseInt(document.getElementById('startWeekNum')?.value) || 0;
-  let header = '<tr><th class="sup-name-header">المراقبة</th>';
-  for (const d of daysWithExams) {
-    const di = getDayInfo(d, startDate);
-    const weekNum = startWeek > 0 ? (startWeek + di.weekIndex) : null;
-    const weekLabel = weekNum ? `<div class="day-week-num">أسبوع ${toArabicHinduDigits(weekNum)}</div>` : '';
-    header += `<th class="day-header">
-      ${weekLabel}
-      <div class="day-header-name">${di.name}</div>
-      <div class="day-header-date">${di.date || ''}</div>
-    </th>`;
-  }
-  header += '</tr>';
-  
-  // الصفوف
-  let bodyRows = '';
   const sortedInstructors = [...allInstructors].sort();
-  
-  for (const inst of sortedInstructors) {
-    bodyRows += `<tr><td class="sup-name">${inst}</td>`;
-    for (const d of daysWithExams) {
-      const cells = instructorDays[inst]?.[d];
-      if (cells && cells.length > 0) {
-        // ترتيب حسب الفترة
-        const sortedCells = [...cells].sort((a, b) => a.period - b.period);
-        const cellContent = sortedCells.map(c => 
-          `<div class="sup-assignment ${c.typeClass}">
-            <span class="sup-period">ف${toArabicHinduDigits(c.period)}</span>
-            <span class="sup-room">معمل ${c.room}</span>
-          </div>`
-        ).join('');
-        bodyRows += `<td class="sup-cell">${cellContent}</td>`;
-      } else {
-        bodyRows += `<td class="empty-slot">—</td>`;
-      }
-    }
-    bodyRows += '</tr>';
-  }
-  
   if (sortedInstructors.length === 0) {
     return '<div style="text-align:center; padding:20px;">لم يتم إسناد أي مراقبين بعد</div>';
   }
-  
-  return `<table class="supervisors-table">
-    <thead>${header}</thead>
-    <tbody>${bodyRows}</tbody>
-  </table>`;
+  // تقسيم الأيام إلى مجموعات متساوية تقريباً حسب عرض الورقة
+  const perPage = maxDaysPerPage && maxDaysPerPage > 0 ? maxDaysPerPage : daysWithExams.length || 1;
+  const nChunks = Math.max(1, Math.ceil(daysWithExams.length / perPage));
+  const chunkSize = Math.ceil(daysWithExams.length / nChunks) || 1;
+  const chunks = [];
+  for (let i = 0; i < daysWithExams.length; i += chunkSize) chunks.push(daysWithExams.slice(i, i + chunkSize));
+  if (!chunks.length) chunks.push([]);
+
+  return chunks.map((dayList, ci) => {
+    let header = '<tr><th class="sup-name-header">المراقبة</th>';
+    for (const d of dayList) {
+      const di = getDayInfo(d, startDate);
+      const weekNum = startWeek > 0 ? (startWeek + di.weekIndex) : null;
+      const weekLabel = weekNum ? `<div class="day-week-num">أسبوع ${toArabicHinduDigits(weekNum)}</div>` : '';
+      header += `<th class="day-header">
+        ${weekLabel}
+        <div class="day-header-name">${di.name}</div>
+        <div class="day-header-date">${di.date || ''}</div>
+      </th>`;
+    }
+    header += '</tr>';
+    let bodyRows = '';
+    for (const inst of sortedInstructors) {
+      bodyRows += `<tr style="break-inside:avoid; page-break-inside:avoid;"><td class="sup-name">${inst}</td>`;
+      for (const d of dayList) {
+        const cells = instructorDays[inst]?.[d];
+        if (cells && cells.length > 0) {
+          const sortedCells = [...cells].sort((a, b) => a.period - b.period);
+          bodyRows += `<td class="sup-cell">${sortedCells.map(c =>
+            `<div class="sup-assignment ${c.typeClass}">
+              <span class="sup-period">ف${toArabicHinduDigits(c.period)}</span>
+              <span class="sup-room">معمل ${c.room}</span>
+            </div>`).join('')}</td>`;
+        } else {
+          bodyRows += `<td class="empty-slot">—</td>`;
+        }
+      }
+      bodyRows += '</tr>';
+    }
+    const brk = ci > 0 ? 'break-before:page; page-break-before:always;' : '';
+    return `<div style="${brk}"><table class="supervisors-table">
+      <thead>${header}</thead>
+      <tbody>${bodyRows}</tbody>
+    </table></div>`;
+  }).join('');
 }
 
-function exportSupervisorsPDF() {
+async function exportSupervisorsPDF() {
   if (Object.keys(supervisors).length === 0) {
     showNotification('warning', 'لا توجد مراقبين', 'وزعي المراقبين أولاً');
     return;
   }
+  const printOpts = await askPrintOptions('sup', 'A4');
+  if (!printOpts) return;
   
   const numSupervisors = new Set(Object.values(supervisors)).size;
   const totalDays = (CONFIG.numDaysP || 0) + (CONFIG.numDaysT || 0);
@@ -8003,10 +8089,10 @@ function exportSupervisorsPDF() {
   const monthsAr = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
   const printDate = `${toArabicHinduDigits(today.getDate())} ${monthsAr[today.getMonth()]} ${toArabicHinduDigits(today.getFullYear())}`;
   
-  // اختيار حجم الصفحة تلقائياً: A4 للجداول الصغيرة، A3 للمتوسطة، A2 للكبيرة
-  let pageSize = 'A4';
-  if (totalDays > 7) pageSize = 'A3';
-  if (totalDays > 14) pageSize = 'A2';
+  // حجم الورق من اختيار المستخدمة؛ الأيام تتوزع على صفحات حسب العرض المتاح
+  const pageSize = printOpts.size;
+  const printWpx = printableWidthPx(printOpts.size, printOpts.orientation);
+  const maxDaysPerPage = Math.max(1, Math.floor((printWpx - 170) / 95));
   
   const html = `
     ${buildTopHeader()}
@@ -8014,10 +8100,10 @@ function exportSupervisorsPDF() {
       <div class="table-title">جدول المراقبين وفترات المراقبة</div>
       <div class="table-title-en">Invigilators Schedule</div>
       <div style="text-align:center; font-size:10px; color:#5D6D7E; margin-top:4px;">
-        ${numSupervisors} مراقبة • ${totalDays} يوم • طُبع بحجم ${pageSize}
+        ${numSupervisors} مراقبة • ${totalDays} يوم • ${pageSize}
       </div>
     </div>
-    ${buildSupervisorsMatrix()}
+    ${buildSupervisorsMatrix(maxDaysPerPage)}
     <div class="page-footer">
       <div class="footer-line">
         <span class="footer-org">المؤسسة العامة للتدريب التقني والمهني</span>
@@ -8026,7 +8112,7 @@ function exportSupervisorsPDF() {
       </div>
     </div>
   `;
-  exportPDFHTML(html, 'جدول_المراقبين.pdf', 'landscape', pageSize);
+  exportPDFHTML(html, 'جدول_المراقبين.pdf', printOpts.orientation, pageSize);
 }
 
 function exportFullPDF() {

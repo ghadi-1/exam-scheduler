@@ -7791,9 +7791,17 @@ function buildExamTablePDF() {
             }
             const typeText = (actualKind === 'P') ? 'عملي' : 'نظري';
             const typeColor = (actualKind === 'P') ? '#1E3A5F' : '#5B8AB8';
+            // رقم الشعبة (الرقم المرجعي) للعملي
+            let secText = '';
+            if (actualKind === 'P') {
+              const ids = c.sectionIds
+                ? String(c.sectionIds)
+                : [...new Set((c.sections || []).map(s => s.id).filter(Boolean))].join('/');
+              if (ids) secText = ` • شعبة ${ids.split('/').join(' / ')}`;
+            }
             const courseCellContent = `
               <div class="course-name">${courseName}</div>
-              <div class="course-type" style="color:${typeColor};">${typeText}</div>
+              <div class="course-type" style="color:${typeColor};">${typeText}${secText}</div>
             `;
             bodyRows += `<td class="course-col">${courseCellContent}</td>`;
             bodyRows += `<td class="code-col">${displayCode}</td>`;

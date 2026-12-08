@@ -6937,7 +6937,7 @@ async function exportPDFHTML(htmlContent, filename, orientation = 'landscape', p
 <meta charset="UTF-8">
 <title>${filename}</title>
 <style>
-  @page { size: ${pageSize} ${orientation}; margin: 1cm; }
+  @page { size: ${orientation}; margin: 1cm; }
   * { box-sizing: border-box; }
   body {
     font-family: 'Tajawal', 'Cairo', Arial, sans-serif;
@@ -7554,6 +7554,8 @@ async function exportPDFHTML(htmlContent, filename, orientation = 'landscape', p
 // ============ نافذة اختيار حجم الورق ============
 let _printOptResolve = null;
 function askPrintOptions(kind, defaultSize) {
+  // بدون نافذة: الترتيب يُحسب على A4 أفقي، وحجم الورق يُختار من معاينة الطباعة
+  return Promise.resolve({ size: 'A4', orientation: 'landscape' });
   return new Promise(resolve => {
     const dlg = document.getElementById('printOptionsModal');
     if (!dlg) { resolve({ size: defaultSize || 'A4', orientation: 'landscape' }); return; }
@@ -7616,9 +7618,47 @@ function paginateExamTables(doc, pageH) {
     const groups = [...table.querySelectorAll('tbody.day-grp')].map(g => ({ el: g, h: g.getBoundingClientRect().height, wk: g.dataset.wk }));
     const offsetOnPage1 = section.getBoundingClientRect().top - bodyTop;
 
+    // تقسيم يوم طويل على صفحتين عند الحاجة (حتى لا تبقى صفحة فاضية)
+    function splitGroup(g, maxH) {
+      const rows = [...g.el.rows];
+      if (rows.length < 2) return null;
+      let h = 0, n = 0;
+      for (const r of rows) {
+        const rh = r.getBoundingClientRect().height;
+        if (h + rh > maxH) break;
+        h += rh; n++;
+      }
+      if (n < 1 || n >= rows.length) return null;
+      const rest = doc.createElement('tbody');
+      rest.className = g.el.className;
+      rest.dataset.wk = g.el.dataset.wk;
+      const dayTd = rows[0].querySelector('td.day-cell');
+      for (let i = n; i < rows.length; i++) rest.appendChild(rows[i]);
+      g.el.after(rest);
+      if (dayTd) {
+        const clone = dayTd.cloneNode(true);
+        clone.rowSpan = rows.length - n;
+        dayTd.rowSpan = n;
+        const wkTd = rest.rows[0].querySelector('td.week-num-col');
+        if (wkTd) wkTd.after(clone); else rest.rows[0].prepend(clone);
+      }
+      const h2 = rest.getBoundingClientRect().height;
+      return [{ el: g.el, h: g.el.getBoundingClientRect().height, wk: g.wk }, { el: rest, h: h2, wk: g.wk }];
+    }
+
     const chunks = [];
     let cur = null, used = 0;
-    for (const g of groups) {
+    for (let gi = 0; gi < groups.length; gi++) {
+      let g = groups[gi];
+      // يوم لا يدخل في المساحة الباقية وهي كبيرة (أو أطول من صفحة كاملة) → نقسمه
+      const firstOnPage1 = isFirstOnPage1 && chunks.length === 0;
+      const room = !cur || cur.wk !== g.wk
+        ? limit - (firstOnPage1 ? offsetOnPage1 : 0) - theadH
+        : limit - used;
+      if (g.h > room && (room > limit * 0.35 || g.h > limit - theadH)) {
+        const parts = splitGroup(g, room);
+        if (parts) { groups.splice(gi, 1, parts[0], parts[1]); g = groups[gi]; }
+      }
       const needNew = !cur || cur.wk !== g.wk || (used + g.h > limit && cur.groups.length > 0);
       if (needNew) {
         const onPage1 = isFirstOnPage1 && chunks.length === 0 && (offsetOnPage1 + theadH + g.h <= limit);
@@ -8100,7 +8140,7 @@ async function exportSupervisorsPDF() {
       <div class="table-title">جدول المراقبين وفترات المراقبة</div>
       <div class="table-title-en">Invigilators Schedule</div>
       <div style="text-align:center; font-size:10px; color:#5D6D7E; margin-top:4px;">
-        ${numSupervisors} مراقبة • ${totalDays} يوم • ${pageSize}
+        ${numSupervisors} مراقبة • ${totalDays} يوم
       </div>
     </div>
     ${buildSupervisorsMatrix(maxDaysPerPage)}

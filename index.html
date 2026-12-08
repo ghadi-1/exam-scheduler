@@ -847,6 +847,13 @@ body {
           </div>
         </div>
         <div class="config-item">
+          <label>🟦 أسبوع بداية النظري (اختياري)</label>
+          <input type="number" id="startWeekT" min="1" max="30" placeholder="تلقائي: بعد العملي مباشرة" onchange="onSettingsChanged()">
+          <div style="font-size:10px; color:var(--text-muted); margin-top:4px;">
+            💡 مثلاً 18: النظري يبدأ أحد الأسبوع 18 ويُترك ما بينهما فاضي
+          </div>
+        </div>
+        <div class="config-item">
           <label>📅 تاريخ بداية الاختبارات (هجري)</label>
           <div style="display:flex; gap:6px; align-items:center;">
             <input type="text" id="setupStartDate" placeholder="1447/12/22" style="flex:1;" 
@@ -3900,6 +3907,7 @@ function refreshSlot(slotIdx) {
       <button class="remove-btn" onclick="removeCourse('${c.code}')">×</button>
       <div class="pc-code">${displayCode} ${splitMark} ${tpMark}</div>
       <div class="pc-name">${c.name}</div>${labMark}
+      ${courseTrainers(c).length ? `<div class="pc-trainer" style="font-size:10px; color:#5B4B8A; margin-top:2px;">👩‍🏫 ${trainersWithSections(c.sections || [])}</div>` : ''}
       <div class="pc-stats">${c.totalStudents}ط · ${c.labsNeeded}م</div>
     </div>`;
   }
@@ -4750,6 +4758,21 @@ function renderSupervisorTables() {
           const overrideKey = `${slot}|${c.code}|${li}`;
           const overrideLabCode = labOverrides[overrideKey];
           
+          if (overrideLabCode === '__NONE__') {
+            // بدون معمل: صف بدون مراقبة، ويمكن اختيار معمل مرة ثانية
+            const freeOpts = labs.filter(l => !usedLabsInSlot.has(l.code) && !Object.keys(supervisors).some(k => k === `${slot}|${l.code}`))
+              .map(l => `<option value="${l.code}">معمل ${getRoomNumber(l.code, l.desc)}</option>`).join('');
+            const dCode = (c.isSplit || c.isTheoryPart || c.isPracticalPart) ? (c.baseCode || c.code) : c.code;
+            dayHtml += `<tr style="background:#FAFAFA;">
+              <td style="text-align:right;"><strong>${dCode}</strong> <span style="font-size:11px; color:var(--text-muted);">- ${c.name}</span>${courseTrainers(c).length ? `<div style="font-size:10.5px; color:#5B4B8A; margin-top:2px;">👩‍🏫 ${trainersWithSections(sectionsForLabRow(c, li, labsNeededForCard))}</div>` : ''}</td>
+              <td><select onchange="changeLab('${slot}', '${c.code}', ${li}, '__NONE__', this.value)"
+                     style="padding:4px 8px; border:1px solid var(--border); border-radius:6px; font-size:12px; font-family:inherit; background:white; cursor:pointer; color:#64748B; font-weight:600;">
+                <option value="__NONE__" selected>بدون معمل</option>${freeOpts}</select></td>
+              <td style="color:var(--text-muted); font-size:12px;">— لا تحتاج مراقبة —</td>
+            </tr>`;
+            continue;
+          }
+          
           let lab;
           if (overrideLabCode) {
             lab = labs.find(l => l.code === overrideLabCode);
@@ -4798,6 +4821,7 @@ function renderSupervisorTables() {
             
             labCellHtml = `<select onchange="changeLab('${slot}', '${c.code}', ${li}, '${lab.code}', this.value)" 
                                    style="padding:4px 8px; border:1px solid var(--border); border-radius:6px; font-size:12px; font-family:inherit; background:white; cursor:pointer; color:#9A3412; font-weight:600;">
+              <option value="__NONE__">بدون معمل</option>
               ${options}
             </select>`;
           } else {
@@ -4826,7 +4850,7 @@ function renderSupervisorTables() {
           }
           
           dayHtml += `<tr>
-            <td style="text-align:right;"><strong>${displayCode}</strong>${courseBadge} <span style="font-size:11px; color:var(--text-muted);">- ${c.name}</span></td>
+            <td style="text-align:right;"><strong>${displayCode}</strong>${courseBadge} <span style="font-size:11px; color:var(--text-muted);">- ${c.name}</span>${courseTrainers(c).length ? `<div style="font-size:10.5px; color:#5B4B8A; margin-top:2px;">👩‍🏫 ${trainersWithSections(sectionsForLabRow(c, li, labsNeededForCard))}</div>` : ''}</td>
             <td>${labCellHtml}</td>
             <td>
               <div class="supervisor-slot ${supervisor ? 'has-supervisor' : ''}" data-key="${key}" data-slot="${slot}">
@@ -4880,6 +4904,25 @@ function renderSupervisorTables() {
 // 🟧 تغيير المعمل لخانة عملية معينة (من تبويب المراقبين)
 function changeLab(slotStr, courseCode, labIndex, oldLabCode, newLabCode) {
   if (!newLabCode || newLabCode === oldLabCode) return;
+  const overrideKeyN = `${slotStr}|${courseCode}|${labIndex}`;
+  if (newLabCode === '__NONE__') {
+    // بدون معمل: نحذف المعمل ومراقبته من هذه الفترة
+    labOverrides[overrideKeyN] = '__NONE__';
+    delete supervisors[`${slotStr}|${oldLabCode}`];
+    renderSupervisorTables();
+    if (typeof refreshAllSlots === 'function') refreshAllSlots();
+    if (typeof updateStats === 'function') updateStats();
+    showNotification('success', '✓ بدون معمل', 'تم إلغاء المعمل ومراقبته لهذا المقرر');
+    return;
+  }
+  if (oldLabCode === '__NONE__') {
+    // رجوع من «بدون معمل» إلى معمل محدد
+    labOverrides[overrideKeyN] = newLabCode;
+    renderSupervisorTables();
+    if (typeof refreshAllSlots === 'function') refreshAllSlots();
+    showNotification('success', '✓ تم اختيار المعمل', 'اسحبي مدربة للمراقبة');
+    return;
+  }
   
   // تحقق: المعمل الجديد ليس مستخدماً في نفس الفترة
   for (const [otherKey] of Object.entries(supervisors)) {
@@ -5092,6 +5135,7 @@ function autoAssignSupervisors() {
       const courseInstructors = [...new Set(c.sections.map(s => s.instructor).filter(Boolean))];
       
       for (let li = 0; li < c.labsNeeded; li++) {
+        if (labOverrides[`${slotStr}|${c.code}|${li}`] === '__NONE__') continue; // بدون معمل
         let lab;
         if (fixedLabCode && li === 0) {
           lab = labs.find(l => l.code === fixedLabCode) || labs[labIdx++];
@@ -5301,6 +5345,7 @@ function saveProjectBackup() {
       startDate: document.getElementById('pdfStartDate')?.value || '',
       startDay: document.getElementById('pdfStartDay')?.value || '0',
       startWeek: document.getElementById('startWeekNum')?.value || '',
+      startWeekT: document.getElementById('startWeekT')?.value || '',
     },
     config: {
       numDays: CONFIG.numDays,
@@ -5450,6 +5495,7 @@ function restoreProjectBackup(file) {
         setVal('pdfStartDate', backup.metadata.startDate);
         setVal('pdfStartDay', backup.metadata.startDay);
         setVal('startWeekNum', backup.metadata.startWeek);
+        setVal('startWeekT', backup.metadata.startWeekT || '');
       }
       
       setVal('numDays', CONFIG.numDays);
@@ -5624,7 +5670,7 @@ function buildScheduleSheet() {
             const roomNum = getRoomNumber(ld.labCode, ld.labDesc);
             if (roomNum) allRooms.push(roomNum);
           }
-          cellRows.push({ course: c, labText: allRooms.length > 0 ? `معمل (${allRooms.join('، ')})` : '' });
+          cellRows.push({ course: c, labText: allRooms.length > 0 ? `معمل (${allRooms.join('، ')})` : (hasNoLab(c, slotStr) ? 'بدون معمل' : '') });
         }
       }
       periodCourses.push(cellRows);
@@ -5632,7 +5678,7 @@ function buildScheduleSheet() {
     }
     if (maxRows === 0) continue;
 
-    const di = getDayInfo(shownDay, startDate);
+    const di = getDayInfo(day.prefix === 'P' ? day.d : (daysP_ + day.d), startDate);
     shownDay++;
     const weekNum = startWeekX > 0 ? (startWeekX + di.weekIndex) : null;
     const kindLabel = day.prefix === 'P' ? 'عملي' : 'نظري';
@@ -6181,7 +6227,29 @@ function formatHijriDate(dateStr) {
 }
 
 // خريطة أيام التطبيق إلى أيام الأسبوع (يبدأ من اليوم المحدد، يعمل 5 أيام، يقفز للأسبوع التالي)
+// فهرس اليوم الفعلي (عملي ثم نظري) → فهرس يوم العمل من تاريخ البداية
+// إذا حُدد «أسبوع بداية النظري» يُترك فراغ بين العملي والنظري
+function dateIndexForEffDay(effDay) {
+  const dP = CONFIG.numDaysP || 0;
+  if (effDay < dP) return effDay;
+  const sw = parseInt(document.getElementById('startWeekNum')?.value) || 0;
+  const swT = parseInt(document.getElementById('startWeekT')?.value) || 0;
+  let off = dP;
+  if (sw > 0 && swT > sw) {
+    const target = swT - sw;
+    const startDay = parseInt(document.getElementById('pdfStartDay')?.value || '0');
+    let dow = startDay, wk = 0, i = 0;
+    while (wk < target && i < 400) { i++; if (dow === 4) { dow = 0; wk++; } else dow++; }
+    off = Math.max(dP, i);
+  }
+  return off + (effDay - dP);
+}
+
 function getDayInfo(dayIndex, startDate) {
+  return _getDayInfoRaw(dateIndexForEffDay(dayIndex), startDate);
+}
+
+function _getDayInfoRaw(dayIndex, startDate) {
   // اليوم الذي تبدأ منه الاختبارات (الأحد=0، الاثنين=1، ...، الخميس=4)
   const startDay = parseInt(document.getElementById('pdfStartDay')?.value || '0');
   
@@ -6258,9 +6326,61 @@ function shortLabName(labCode, labDesc) {
 }
 
 // تقسيم المتدربين على القاعات لكل مقرر
+// «بدون معمل»: عدد المعامل الملغاة يدوياً لمقرر في فترة
+// أسماء مدربات المقرر (من ملفات رايات)
+function courseTrainers(c) {
+  if (!c || !c.sections) return [];
+  return [...new Set(c.sections.map(s => (s.instructor || '').trim()).filter(Boolean))];
+}
+// المدربات مع أرقام شعبهن: «غدي المكتوم (ش 30977)»
+function trainersWithSections(sections) {
+  const by = new Map();
+  for (const sec of sections) {
+    const n = (sec.instructor || '').trim();
+    if (!n) continue;
+    if (!by.has(n)) by.set(n, []);
+    if (sec.id && !by.get(n).includes(sec.id)) by.get(n).push(sec.id);
+  }
+  return [...by.entries()].map(([n, ids]) => `${shortName(n)}${ids.length ? ` (ش ${ids.join('، ')})` : ''}`).join(' · ');
+}
+// شعب صف المعمل رقم li: نوزع المتدربات على المعامل بالتساوي حسب ترتيب الشعب
+function sectionsForLabRow(c, li, nLabs) {
+  const secs = (c && c.sections) || [];
+  if (secs.length <= 1 || !nLabs || nLabs <= 1) return secs;
+  const total = secs.reduce((a, s) => a + (s.students ? (s.students.size ?? s.students.length ?? 0) : 0), 0);
+  if (!total) return secs;
+  const q = Math.ceil(total / nLabs);
+  const from = li * q, to = Math.min(total, (li + 1) * q);
+  const out = []; let acc = 0;
+  for (const sec of secs) {
+    const n = sec.students ? (sec.students.size ?? sec.students.length ?? 0) : 0;
+    if (acc < to && acc + n > from) out.push(sec);
+    acc += n;
+  }
+  return out.length ? out : secs;
+}
+function shortName(n) {
+  const parts = String(n).trim().split(/\s+/);
+  return parts.length > 2 ? `${parts[0]} ${parts[parts.length - 1]}` : n;
+}
+
+function noLabCount(slot, code, labsNeeded) {
+  let n = 0;
+  for (let li = 0; li < (labsNeeded || 1); li++) if (labOverrides[`${slot}|${code}|${li}`] === '__NONE__') n++;
+  return n;
+}
+function effLabsNeeded(c, slot) {
+  const need = c.labsNeeded || 1;
+  return Math.max(0, need - noLabCount(slot, c.code, need));
+}
+function hasNoLab(c, slot) {
+  return !!c && noLabCount(slot, c.code, c.labsNeeded || 1) > 0 && effLabsNeeded(c, slot) === 0;
+}
+
 function distributeStudentsToLabs(course, slot) {
   const result = []; // [{labCode, labDesc, studentCount}]
   if (!course) return result;
+  if (effLabsNeeded(course, slot) === 0) return result; // بدون معمل
   
   // تحديد نوع المقرر بدقة
   // 1) إذا كان كرتاً مقسوماً، استخدم isPracticalPart/isTheoryPart
@@ -6329,14 +6449,14 @@ function distributeStudentsToLabs(course, slot) {
       let labOffsetPractical = 0;
       for (const c of slotPlacedCourses) {
         if (c.code === course.code) break;
-        labOffsetPractical += (c.labsNeeded || 1);
+        labOffsetPractical += effLabsNeeded(c, slot);
       }
       
       const slotSups = Object.keys(supervisors)
         .filter(k => k.startsWith(slotStr + '|'))
         .map(k => k.split('|')[1]);
       
-      const myLabsFromSups = slotSups.slice(labOffsetPractical, labOffsetPractical + (course.labsNeeded || 1));
+      const myLabsFromSups = slotSups.slice(labOffsetPractical, labOffsetPractical + effLabsNeeded(course, slot));
       const usedCodes = new Set(labsFromCsv.map(l => l.labCode));
       
       for (const labCode of myLabsFromSups) {
@@ -6364,14 +6484,14 @@ function distributeStudentsToLabs(course, slot) {
   let labOffset = 0;
   for (const c of slotPlacedCourses) {
     if (c.code === course.code) break;
-    labOffset += (c.labsNeeded || 1);
+    labOffset += effLabsNeeded(c, slot);
   }
   
   const slotSupervisors = Object.keys(supervisors)
     .filter(k => k.startsWith(slotStr + '|'))
     .map(k => k.split('|')[1]);
   
-  const myLabsNeeded = course.labsNeeded || 1;
+  const myLabsNeeded = effLabsNeeded(course, slot);
   const myLabCodes = slotSupervisors.slice(labOffset, labOffset + myLabsNeeded);
   
   if (myLabCodes.length > 0) {
@@ -7533,6 +7653,7 @@ async function exportPDFHTML(htmlContent, filename, orientation = 'landscape', p
   @media print {
     body { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   }
+
 </style>
 </head>
 <body>${htmlContent}</body>
@@ -7655,7 +7776,7 @@ function paginateExamTables(doc, pageH) {
       const room = !cur || cur.wk !== g.wk
         ? limit - (firstOnPage1 ? offsetOnPage1 : 0) - theadH
         : limit - used;
-      if (g.h > room && (room > limit * 0.35 || g.h > limit - theadH)) {
+      if (g.h > room && (room > 110 || g.h > limit - theadH)) {
         const parts = splitGroup(g, room);
         if (parts) { groups.splice(gi, 1, parts[0], parts[1]); g = groups[gi]; }
       }
@@ -7827,7 +7948,7 @@ function buildExamTablePDF() {
         for (const c of placedHere) {
           const labDist = distributeStudentsToLabs(c, slotStr);
           if (labDist.length === 0) {
-            cellRows.push({ course: c, labText: '' });
+            cellRows.push({ course: c, labText: hasNoLab(c, slotStr) ? 'بدون معمل' : '' });
           } else {
             const allRooms = [];
             for (const ld of labDist) {
@@ -7844,7 +7965,7 @@ function buildExamTablePDF() {
       if (maxRows === 0 || periodCourses.every(arr => arr.length === 0)) continue;
       
       // استخدمي فهرس تسلسلي للأيام المعروضة فقط (لا الأيام الفارغة)
-      const di = getDayInfo(displayDayCounter, startDate);
+      const di = getDayInfo(day.effectiveDay, startDate);
       const weekNum = startWeek > 0 ? (startWeek + di.weekIndex) : null;
       dayData.push({ ...day, di, periodCourses, maxRows, weekNum, weekIndex: di.weekIndex });
       displayDayCounter++;

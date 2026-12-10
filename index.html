@@ -6435,6 +6435,15 @@ function distributeStudentsToLabs(course, slot) {
     if (foundAny && usedLabs.size > 0) {
       // إذا labsNeeded أكبر من عدد المعامل من CSV، نُكمل بمعامل من supervisors
       const labsFromCsv = Array.from(usedLabs.values());
+      // تطبيق تغيير المعمل اليدوي (labOverrides) على معامل الشعب العملية
+      labsFromCsv.forEach((ld, li) => {
+        const ov = labOverrides[`${slot}|${course.code}|${li}`];
+        if (ov && ov !== '__NONE__' && ov !== ld.labCode) {
+          const lf = labs.find(l => l.code === ov);
+          ld.labCode = ov;
+          ld.labDesc = lf ? lf.desc : `معمل ${ov}`;
+        }
+      });
       if (labsFromCsv.length >= (course.labsNeeded || 1)) {
         return labsFromCsv;
       }
